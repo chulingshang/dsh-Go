@@ -21,6 +21,7 @@ import '../../theme/motion.dart';
 import '../sessions_drawer.dart' show sessionTitle;
 import 'drawer_actions.dart';
 import 'folder_header.dart';
+import 'pinned_header.dart';
 import 'session_tile.dart';
 
 class DrawerConversationList extends ConsumerWidget {
@@ -127,10 +128,29 @@ class DrawerConversationList extends ConsumerWidget {
           add(key, (_) => _FilterEmpty(matching, key: key));
         case FilteredBlock(:final items):
           addSessions(items);
-        case PinnedBlock(:final items):
+        case PinnedBlock(:final items, :final collapsed):
           const key = ValueKey('pinned-label');
-          add(key, (_) => DrawerEyebrow(l10n.commonPin, key: key));
-          addSessions(items);
+          add(
+            key,
+            (_) => DrawerPinnedHeader(
+              key: key,
+              count: items.length,
+              collapsed: collapsed,
+              onTap: () {
+                Feel.tick();
+                ref.read(drawerViewProvider.notifier).togglePinnedCollapsed();
+              },
+            ),
+          );
+          const bodyKey = ValueKey('pinned-body');
+          add(
+            bodyKey,
+            (_) => DrawerPinnedBody(
+              key: bodyKey,
+              open: !collapsed,
+              childrenBuilder: () => [for (final s in items) tile(s)],
+            ),
+          );
         case FolderBlock(:final folder, :final items, :final pinnedIds):
           if (!foldersLabelled) {
             foldersLabelled = true;

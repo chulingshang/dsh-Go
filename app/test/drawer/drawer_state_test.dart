@@ -277,6 +277,115 @@ void main() {
     });
   });
 
+  group('pinned section fold', () {
+    test('view defaults open, stores only folded, and keeps the other view fields', () {
+      const legacy = DrawerView(
+        loaded: true,
+        folders: [
+          DrawerFolder(id: 'f1', name: '工作', tint: 2, sessionIds: ['a']),
+        ],
+        sort: DrawerSort.created,
+      );
+      final old = DrawerView.fromJson({
+        'folders': [legacy.folders.single.toJson()],
+        'sort': 'created',
+      });
+      expect(old.pinnedCollapsed, isFalse);
+      expect(old.toJson().containsKey('pinnedCollapsed'), isFalse);
+
+      final closed = legacy.copyWith(pinnedCollapsed: true);
+      expect(closed.toJson()['pinnedCollapsed'], isTrue);
+      expect(closed.loaded, isTrue);
+      expect(closed.sort, DrawerSort.created);
+      expect(closed.folders.single.id, 'f1');
+
+      final back = DrawerView.fromJson(closed.toJson());
+      expect(back.pinnedCollapsed, isTrue);
+      expect(back.folders.single.tint, 2);
+      expect(back.sort, DrawerSort.created);
+      expect(back.copyWith(pinnedCollapsed: false).toJson().containsKey('pinnedCollapsed'), isFalse);
+    });
+
+    test('a click before load finishes folds and persists without changing pins or folders', () async {
+      final view = DrawerView(
+        loaded: true,
+        folders: const [
+          DrawerFolder(id: 'f1', name: '工作', sessionIds: ['c']),
+        ],
+        sort: DrawerSort.created,
+      );
+      SharedPreferences.setMockInitialValues({'drawer.view.local.local': jsonEncode(view.toJson())});
+      final c = ProviderContainer();
+      addTearDown(c.dispose);
+      final notifier = c.read(drawerViewProvider.notifier);
+
+      await notifier.togglePinnedCollapsed();
+
+      final state = c.read(drawerViewProvider);
+      expect(state.pinnedCollapsed, isTrue);
+      expect(state.sort, DrawerSort.created);
+      expect(state.folders.single.id, 'f1');
+      final stored = jsonDecode((await SharedPreferences.getInstance()).getString('drawer.view.local.local')!) as Map;
+      expect(stored['pinnedCollapsed'], isTrue);
+      expect(stored['sort'], 'created');
+      expect((stored['folders'] as List).single['id'], 'f1');
+
+      // The fold is local to this host; a different host starts open.
+      c.read(activeHostProvider.notifier).select(const HostRef.ssh('pc'));
+      await c.read(drawerViewProvider.notifier).ready();
+      expect(c.read(drawerViewProvider).pinnedCollapsed, isFalse);
+      await c.read(drawerViewProvider.notifier).setPinnedCollapsed(true);
+      expect(c.read(drawerViewProvider).pinnedCollapsed, isTrue);
+      c.read(activeHostProvider.notifier).select(HostRef.local);
+      await c.read(drawerViewProvider.notifier).ready();
+      expect(c.read(drawerViewProvider).pinnedCollapsed, isTrue);
+      expect(c.read(drawerViewProvider).folders.single.sessionIds, ['c']);
+    });
+
+    test('folded top-level pins leave folder pins, filters and days alone', () {
+      const view = DrawerView(
+        loaded: true,
+        pinnedCollapsed: true,
+        folders: [
+          DrawerFolder(id: 'f1', name: '工作', sessionIds: ['c']),
+        ],
+      );
+      final blocks = _blocks(pinned: ['a', 'b', 'c'], view: view);
+      final top = blocks.first;
+      expect(top, isA<PinnedBlock>());
+      expect((top as PinnedBlock).collapsed, isTrue);
+      expect(_ids(top), ['a', 'b']);
+      final folder = blocks.whereType<FolderBlock>().single;
+      expect(folder.folder.collapsed, isFalse);
+      expect(_ids(folder), ['c']);
+      expect(folder.pinnedIds, {'c'});
+      expect(_ids(blocks.last), ['e']);
+      expect(drawerSelectableIds(blocks), ['c', 'd', 'e']);
+
+      final expanded = _blocks(pinned: ['a', 'b', 'c'], view: view.copyWith(pinnedCollapsed: false));
+      expect((expanded.first as PinnedBlock).collapsed, isFalse);
+      expect(drawerSelectableIds(expanded), ['a', 'b', 'c', 'd', 'e']);
+
+      final running = _blocks(pinned: ['a', 'b', 'c'], view: view, filter: DrawerFilter.running);
+      expect(running.single, isA<FilteredBlock>());
+      expect(_ids(running.single), ['a']);
+      expect(drawerSelectableIds(running), ['a']);
+    });
+
+    test('no top-level pins means no section, even when the preference is folded', () {
+      const view = DrawerView(
+        loaded: true,
+        pinnedCollapsed: true,
+        folders: [
+          DrawerFolder(id: 'f1', name: '工作', sessionIds: ['c']),
+        ],
+      );
+      final blocks = _blocks(pinned: ['c'], view: view);
+      expect(blocks.whereType<PinnedBlock>(), isEmpty);
+      expect(blocks.whereType<FolderBlock>(), hasLength(1));
+    });
+  });
+
   group('pending', () {
     test('marks the top-level conversation once a request settles; clears on answer', () async {
       final events = StreamController<HostEvent>.broadcast();

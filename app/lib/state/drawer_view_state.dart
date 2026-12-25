@@ -107,7 +107,12 @@ enum DrawerSort {
 
 /// The drawer's view of one host: folders in display order and the sort.
 class DrawerView {
-  const DrawerView({this.loaded = false, this.folders = const [], this.sort = DrawerSort.activity});
+  const DrawerView({
+    this.loaded = false,
+    this.folders = const [],
+    this.sort = DrawerSort.activity,
+    this.pinnedCollapsed = false,
+  });
 
   factory DrawerView.fromJson(Object? json) {
     final map = json is Map ? json : const {};
@@ -121,16 +126,19 @@ class DrawerView {
             if (DrawerFolder.fromJson(raw) case final f? when seen.add(f.id)) f,
       ],
       sort: map['sort'] == 'created' ? DrawerSort.created : DrawerSort.activity,
+      pinnedCollapsed: map['pinnedCollapsed'] == true,
     );
   }
 
   final bool loaded;
   final List<DrawerFolder> folders;
   final DrawerSort sort;
+  final bool pinnedCollapsed;
 
   Map<String, Object?> toJson() => {
     'folders': [for (final f in folders) f.toJson()],
     'sort': sort.name,
+    if (pinnedCollapsed) 'pinnedCollapsed': true,
   };
 
   DrawerFolder? byId(String? id) {
@@ -147,8 +155,12 @@ class DrawerView {
       for (final id in f.sessionIds) id: f.id,
   };
 
-  DrawerView copyWith({List<DrawerFolder>? folders, DrawerSort? sort}) =>
-      DrawerView(loaded: loaded, folders: folders ?? this.folders, sort: sort ?? this.sort);
+  DrawerView copyWith({List<DrawerFolder>? folders, DrawerSort? sort, bool? pinnedCollapsed}) => DrawerView(
+    loaded: loaded,
+    folders: folders ?? this.folders,
+    sort: sort ?? this.sort,
+    pinnedCollapsed: pinnedCollapsed ?? this.pinnedCollapsed,
+  );
 }
 
 /// [DrawerView] of the active host, in shared preferences.
@@ -290,6 +302,12 @@ class DrawerViewController extends Notifier<DrawerView> {
     final folder = state.byId(id);
     if (folder != null) await setCollapsed(id, !folder.collapsed);
   }
+
+  /// Folds only the top-level 置顶 section; it neither unpins nor hides
+  /// pinned members of folders or status-filter results.
+  Future<void> setPinnedCollapsed(bool collapsed) => _update((view) => view.copyWith(pinnedCollapsed: collapsed));
+
+  Future<void> togglePinnedCollapsed() => _update((view) => view.copyWith(pinnedCollapsed: !view.pinnedCollapsed));
 
   /// Moves [ids] into [folderId] (null: out of any folder). Returns where
   /// each one was before, for [restoreAssignments].
@@ -625,9 +643,7 @@ final drawerScopeProvider = Provider<DrawerScope?>((ref) {
     if (isExternalColdSession(s)) externalUnindexed.add(s.sessionId);
   }
   final members = workspace?.sessionIds.toSet();
-  final claimed = workspace == null
-      ? const <String>{}
-      : {for (final w in registry.workspaces) ...w.sessionIds};
+  final claimed = workspace == null ? const <String>{} : {for (final w in registry.workspaces) ...w.sessionIds};
   final archived = registryCurrent && registry.ready ? registry.archivedSessionIds.toSet() : const <String>{};
   final inScope = [
     for (final s in all)
@@ -756,7 +772,9 @@ sealed class DrawerBlock {
 
 /// Pinned conversations that are in no folder.
 final class PinnedBlock extends DrawerBlock {
-  const PinnedBlock(super.items);
+  const PinnedBlock(super.items, {this.collapsed = false});
+
+  final bool collapsed;
 }
 
 /// A folder and its members in scope (pinned members first).
@@ -821,7 +839,7 @@ List<DrawerBlock> drawerBlocks({
     for (final group in organization._pinned.keys)
       if (byGroup[group] case final s? when organization.folderIdFor(s.sessionId) == null) s,
   ];
-  if (pinned.isNotEmpty) blocks.add(PinnedBlock(pinned));
+  if (pinned.isNotEmpty) blocks.add(PinnedBlock(pinned, collapsed: view.pinnedCollapsed));
   final membersByFolder = <String, List<SessionSummary>>{};
   for (final s in sorted) {
     final folderId = organization.folderIdFor(s.sessionId);
@@ -854,11 +872,11 @@ List<DrawerBlock> drawerBlocks({
   return blocks;
 }
 
-/// What 全选 picks: every conversation on screen (members of a collapsed
-/// folder are not).
+/// What 全选 picks: every conversation on screen (members hidden by a
+/// collapsed folder or 置顶 section are not).
 List<String> drawerSelectableIds(List<DrawerBlock> blocks) => [
   for (final block in blocks)
-    if (block is! FolderBlock || !block.folder.collapsed)
+    if (!(block is FolderBlock && block.folder.collapsed) && !(block is PinnedBlock && block.collapsed))
       for (final s in block.items) s.sessionId,
 ];
 
